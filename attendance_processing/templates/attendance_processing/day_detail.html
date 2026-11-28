@@ -9,7 +9,10 @@
     {% else %}{% trans "No attendance for this day." %}{% endif %}
   </p>
   <h6 class="fw-bold">{% trans "Biometric punches" %} ({{ tz }})</h6>
-  <ul>{% for p in punches %}<li>{{ p.attendance_timestamp|time:"H:i:s" }} · {{ p.provider }}</li>{% empty %}<li>{% trans "No punches." %}</li>{% endfor %}</ul>
+  <ul>{% for p, inside in checks %}<li>{{ p.attendance_timestamp|time:"H:i:s" }} · {{ p.provider }}{% if windows %} · {% if inside %}<span class="text-success">{% trans "inside a window" %}</span>{% else %}<span class="text-danger">{% trans "outside every window" %}</span>{% endif %}{% endif %}</li>{% empty %}<li>{% trans "No punches." %}</li>{% endfor %}</ul>
+  <h6 class="fw-bold mt-3">{% trans "Rule used for this worker" %}</h6>
+  <p class="mb-1">{% for r in rules %}{{ r.name }} <span class="text-muted">({{ r.get_scope_display }})</span>{% if not forloop.last %}, {% endif %}{% empty %}{% trans "No rule applies: any punch time counts." %}{% endfor %}</p>
+  {% if windows %}<p class="mb-0 text-muted">{% trans "Windows" %}: {% for a, b in windows %}{{ a|time:"H:i" }}–{{ b|time:"H:i" }}{% if a > b %} ({% trans "ends next morning" %}){% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}. {% trans "A worker who changes between day and night shifts needs both windows in the rule that applies to them." %}</p>{% endif %}
   {% if can_accept and info and info.status == "attention" and not attendance %}
   <form method="post" action="{% url 'att-proc-accept' %}">{% csrf_token %}<input type="hidden" name="employee" value="{{ emp.pk }}"><input type="hidden" name="date" value="{{ day|date:'Y-m-d' }}"><input type="hidden" name="next" value="{{ request.get_full_path }}">
     <button class="oh-btn oh-btn--secondary">{% trans "Add to Attendances anyway" %}</button></form>

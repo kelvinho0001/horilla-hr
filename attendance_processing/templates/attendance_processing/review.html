@@ -10,6 +10,25 @@
 </form>
 {% endif %}
 <a class="oh-btn oh-btn--success ms-2" href="{% url 'attendance-view' %}">{% trans "Validate in Attendances" %}</a>
+{% if can_process and not error %}
+{% if totals.attention %}
+<form method="post" action="{% url 'att-proc-accept-all' %}" class="d-inline ms-2" onsubmit="return confirm('{% blocktrans with n=totals.attention %}Add all {{ n }} flagged days to Attendances? They are days with punches outside the windows or in two shifts. You still validate them afterwards.{% endblocktrans %}');">{% csrf_token %}
+  <input type="hidden" name="start" value="{{ start|date:'Y-m-d' }}"><input type="hidden" name="end" value="{{ end|date:'Y-m-d' }}">
+  <input type="hidden" name="department" value="{{ dept.pk|default:'' }}"><input type="hidden" name="employee_type" value="{{ etype.pk|default:'' }}">
+  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+  <button class="oh-btn oh-btn--light">{% blocktrans with n=totals.attention %}Add all {{ n }} needing attention{% endblocktrans %}</button>
+</form>
+{% endif %}
+{% if totals.waiting %}
+<form method="post" action="{% url 'att-proc-validate-all' %}" class="d-inline ms-2" onsubmit="return confirm('{% blocktrans with n=totals.waiting %}Validate all {{ n }} waiting attendances in this range? Payroll counts validated days.{% endblocktrans %}');">{% csrf_token %}
+  <input type="hidden" name="start" value="{{ start|date:'Y-m-d' }}"><input type="hidden" name="end" value="{{ end|date:'Y-m-d' }}">
+  <input type="hidden" name="department" value="{{ dept.pk|default:'' }}"><input type="hidden" name="employee_type" value="{{ etype.pk|default:'' }}">
+  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+  <button class="oh-btn oh-btn--success">{% blocktrans with n=totals.waiting %}Validate all {{ n }} waiting{% endblocktrans %}</button>
+</form>
+{% endif %}
+{% endif %}
+
 {% endblock %}
 {% block page_tabs %}{% include "attendance_processing/_nav.html" %}{% endblock %}
 {% block page_body %}

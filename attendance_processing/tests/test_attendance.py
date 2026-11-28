@@ -50,7 +50,7 @@ class Base(TestCase):
         return Attendance.objects.filter(employee_id=e, attendance_date=d).first()
 
     def window_rule(self, **kw):
-        r = AttendanceRule.objects.create(name=f"r{_N[0]}", scope=kw.pop("scope", "global"), **kw)
+        r = AttendanceRule.objects.create(name=kw.pop("name", f"r{_N[0]}"), scope=kw.pop("scope", "global"), **kw)
         return r
 
 
@@ -253,6 +253,23 @@ class RoleAndViewTests(Base):
         self.client.force_login(user)
         return user
 
+    def test_buttons_post_and_day_page_names_the_rule(self):
+        self.login("HR/Payroll Approver")
+        r = self.window_rule(name="Contract windows")
+        r.windows.create(start=time(15), end=time(19))
+        e = self.emp()
+        self.punch(e, at(MON, 4, 34))
+        resp = self.client.get(reverse("att-proc-day", args=[e.pk, MON.isoformat()]))
+        self.assertContains(resp, "Contract windows")
+        self.assertContains(resp, "outside every window")
+        rv = self.client.get(reverse("att-proc-review") + f"?start={MON}&end={MON}")
+        self.assertContains(rv, "Add all 1 needing attention")
+        data = {"start": MON.isoformat(), "end": MON.isoformat(), "department": "", "employee_type": ""}
+        self.assertEqual(self.client.post(reverse("att-proc-accept-all"), data).status_code, 302)
+        self.assertEqual(Attendance.objects.filter(employee_id=e).count(), 1)
+        self.client.post(reverse("att-proc-validate-all"), data)
+        self.assertTrue(Attendance.objects.get(employee_id=e).attendance_validated)
+
     def test_officer_can_process_accountant_cannot(self):
         self.login("Accountant")
         self.client.post(reverse("att-proc-process"), {"start": str(MON), "end": str(MON)})
@@ -310,3 +327,34 @@ class RoleAndViewTests(Base):
     def test_officer_cannot_edit_rules(self):
         self.login("HR Officer")
         self.assertNotEqual(self.client.get(reverse("att-proc-rule-new")).status_code, 200)
+
+
+class BulkAndRuleTests(Base):
+    def test_rules_of_the_same_scope_add_their_windows_together(self):
+        d = self.window_rule(name="Day")
+        d.windows.create(start=time(15), end=time(19))
+        n = self.window_rule(name="Night")
+        n.windows.create(start=time(1), end=time(7))
+        e, other = self.emp(), self.emp()
+        self.punch(e, at(MON, 4, 34))          # night mark
+        self.punch(other, at(MON, 16, 5))      # day mark
+        stats = services.process_range(MON, MON, [e, other])
+        self.assertEqual((stats["created"], stats["attention"]), (2, []))
+        rules, wins = services.RuleResolver().windows_for(e)
+        self.assertEqual(sorted(r.name for r in rules), ["Day", "Night"])
+        self.assertEqual(len(wins), 2)
+
+    def test_accept_all_adds_every_flagged_day_and_validate_all_validates_them(self):
+        r = self.window_rule()
+        r.windows.create(start=time(15), end=time(19))
+        a, b = self.emp(), self.emp()
+        self.punch(a, at(MON, 4, 34))                 # outside -> flagged
+        self.punch(b, at(MON, 16))                    # fine
+        stats = services.process_range(MON, MON, [a, b])
+        self.assertEqual((stats["created"], len(stats["attention"])), (1, 1))
+        self.assertEqual(services.accept_range(MON, MON, [a, b]), 1)
+        self.assertEqual(services.accept_range(MON, MON, [a, b]), 0)        # idempotent
+        self.assertEqual(Attendance.objects.filter(attendance_validated=False).count(), 2)
+        self.assertEqual(services.validate_range(MON, MON, [a, b]), 2)
+        self.assertEqual(Attendance.objects.filter(attendance_validated=True).count(), 2)
+        self.assertEqual(services.validate_range(MON, MON, [a, b]), 0)

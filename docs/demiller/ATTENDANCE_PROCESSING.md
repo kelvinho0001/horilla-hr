@@ -64,3 +64,17 @@ Example for Groundnut Selecting (Attendance rules > window rows):
 - Old `00:00 – 09:00` windows still mean the calendar day. Change them to `19:00 – 09:00` for night-shift rules.
 
 **Period ends.** A night shift that starts on the last day of a period finishes the next morning, so download the device data **one day past the period end** (for a period ending on the 26th, download through the 27th). That morning's punches count for the 26th and the 27th's own day shift is left for the next period.
+
+## Many days "needing attention"? Check which rule applies, then use the bulk buttons
+
+A day is flagged when a punch is outside every window of the rule that applies to that worker, or when it falls in two different windows (two shifts) on one day.
+
+**Which rule applies:** the most specific one wins: worker, then worker category, then department, then shift, then everyone. **Several rules at the same level add their windows together**, so a "Day" rule (`15:00–19:00`) and a "Night" rule (`01:00–07:00`) both at "Everyone" work as one set of windows.
+
+Common cause of a long flag list: workers **rotate between day and night weeks**, but a rule attached to their (single) Horilla **shift** only holds one of the two windows. Put **both windows** in the rule that applies to rotating workers (for example a rule for "Everyone" or for their department), or put one rule per shift at the same level.
+
+To see what happened for one worker-day, open it from the review grid. The page lists each punch as inside/outside a window and names the **rule and windows used**.
+
+Bulk buttons on **Biometric attendance** (for the selected dates and filters):
+- **Add all N needing attention**: adds every flagged day that has punches to Attendance > Attendances (waiting for validation). Asks for confirmation first.
+- **Validate all N waiting**: validates every waiting attendance in the range (the same flag as Horilla's Validate). Payroll counts only validated days, so this is the last step before calculating payroll.

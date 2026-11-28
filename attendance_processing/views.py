@@ -156,15 +156,19 @@ def day_detail(request, employee_id, day):
     emp = get_object_or_404(Employee, pk=employee_id)
     d = _parse_date(day) or services.today()
     tz = services.attendance_tz()
-    rule = services.RuleResolver().for_employee(emp)
-    wins = rule.window_list() if rule else []
+    rules, wins = services.RuleResolver().windows_for(emp)
     near = RawTransaction.objects.filter(
         employee=emp, attendance_timestamp__date__range=(d - timedelta(days=1), d + timedelta(days=1))
     ).order_by("attendance_timestamp")
     punches = [t for t in near if calculators.attendance_day(t.attendance_timestamp.astimezone(tz), wins) == d]
     info = services.classify_range([emp], d, d).get((emp.pk, d))
+    local = [(t, t.attendance_timestamp.astimezone(tz).time()) for t in punches]
+    checks = [
+        (t, any(calculators.inside(tm, a, b) for a, b in wins) if wins else True) for t, tm in local
+    ]
     return render(request, T + "day_detail.html", {
-        "emp": emp, "day": d, "punches": punches, "tz": tz, "info": info,
+        "emp": emp, "day": d, "punches": punches, "checks": checks, "tz": tz, "info": info,
+        "rules": rules, "windows": wins,
         "attendance": Attendance.objects.filter(employee_id=emp, attendance_date=d).first(),
         "can_accept": request.user.has_perm(PROCESS),
     })
@@ -195,3 +199,36 @@ def rule_form(request, pk=None):
             messages.success(request, _("Rule saved."))
             return redirect("att-proc-rules")
     return render(request, T + "rule_form.html", {"form": form, "formset": formset})
+
+
+@login_required
+@permission_required(PROCESS)
+@require_POST
+def accept_all(request):
+    start, end = get_range(request.POST)
+    dept, etype = _scope(request.POST)
+    try:
+        n = services.accept_range(start, end, services.employees_for_attendance(dept, etype))
+    except services.AttendanceError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, _("%(n)s flagged days added to Attendance > Attendances (waiting for validation).") % {"n": n})
+    return _back(request)
+
+
+@login_required
+@permission_required(PROCESS)
+@require_POST
+def validate_all(request):
+    if not request.user.has_perm("attendance.change_attendance"):
+        messages.error(request, _("You do not have permission to validate attendance."))
+        return _back(request)
+    start, end = get_range(request.POST)
+    dept, etype = _scope(request.POST)
+    try:
+        n = services.validate_range(start, end, services.employees_for_attendance(dept, etype))
+    except services.AttendanceError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, _("%(n)s attendances validated.") % {"n": n})
+    return _back(request)

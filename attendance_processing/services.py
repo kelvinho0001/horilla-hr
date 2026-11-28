@@ -62,7 +62,8 @@ class RuleResolver:
     def __init__(self):
         self.rules = list(AttendanceRule.objects.filter(is_active=True).prefetch_related("windows"))
 
-    def for_employee(self, emp):
+    def _matching(self, emp):
+        """Active rules that apply to this worker at the most specific scope that has any."""
         wi = getattr(emp, "employee_work_info", None)
         dept = getattr(wi, "department_id_id", None)
         etype = getattr(wi, "employee_type_id_id", None)
@@ -75,10 +76,24 @@ class RuleResolver:
             (AttendanceRule.GLOBAL, lambda r: True),
         ]
         for scope, match in order:
-            for rule in self.rules:
-                if rule.scope == scope and match(rule):
-                    return rule
-        return None
+            found = [r for r in self.rules if r.scope == scope and match(r)]
+            if found:
+                return found
+        return []
+
+    def for_employee(self, emp):
+        found = self._matching(emp)
+        return found[0] if found else None
+
+    def windows_for(self, emp):
+        """(rules, windows): several rules at the same scope add their windows together (day rule + night rule)."""
+        found = self._matching(emp)
+        wins = []
+        for r in found:
+            for w in r.window_list():
+                if w not in wins:
+                    wins.append(w)
+        return found, wins
 
 
 def _check_range(start, end):
@@ -107,8 +122,8 @@ def classify_range(employees, start, end):
     by_id = {e.pk: e for e in employees}
     windows = {}
     for e in employees:
-        rule = rules.for_employee(e)
-        windows[e.pk] = (rule, rule.window_list() if rule else [])
+        found, wins = rules.windows_for(e)
+        windows[e.pk] = (found, wins)
     punches = defaultdict(list)
     for t in RawTransaction.objects.filter(
         employee__in=employees, attendance_timestamp__range=(lo, hi)
@@ -188,3 +203,39 @@ def accept_day(employee, day):
     if Attendance.objects.filter(employee_id=employee, attendance_date=day).exists():
         raise AttendanceError("That day already has an attendance record.")
     return _create_attendance(employee, day, info)
+
+
+def accept_range(start, end, employees=None):
+    """Add every flagged day (outside the windows / two shifts) that has punches and no record yet."""
+    emps = list(employees if employees is not None else employees_for_attendance())
+    days = classify_range(emps, start, end)
+    by_id = {e.pk: e for e in emps}
+    existing = set(
+        Attendance.objects.filter(employee_id__in=by_id, attendance_date__range=(start, end)).values_list("employee_id", "attendance_date")
+    )
+    added = 0
+    for (emp_id, day), info in days.items():
+        if info.status != calculators.ATTENTION or (emp_id, day) in existing:
+            continue
+        try:
+            with transaction.atomic():
+                _create_attendance(by_id[emp_id], day, info)
+            added += 1
+        except IntegrityError:
+            pass
+    return added
+
+
+def validate_range(start, end, employees=None):
+    """Validate every waiting attendance of these workers in the range (the same flag Horilla's Validate sets)."""
+    emps = list(employees if employees is not None else employees_for_attendance())
+    qs = Attendance.objects.filter(
+        employee_id__in=[e.pk for e in emps], attendance_date__range=(start, end),
+        attendance_validated=False, is_validate_request=False,
+    )
+    done = 0
+    for a in qs:
+        a.attendance_validated = True
+        a.save()
+        done += 1
+    return done
